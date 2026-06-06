@@ -1,0 +1,78 @@
+import pandas as pd
+import numpy as np
+from sqlalchemy import create_engine
+
+# -------------------------------
+# 1. Connect to MySQL
+# -------------------------------
+engine = create_engine('mysql+pymysql://root:Ansh%403904@localhost/telco_db')
+
+# -------------------------------
+# 2. Fetch eligible customers
+# -------------------------------
+eligible = pd.read_sql("""
+SELECT 
+    f.customer_key,
+    f.monthly_charges,
+    f.tenure_months
+FROM fact_customer_churn f
+JOIN dim_contract dc ON f.contract_key = dc.contract_key
+JOIN dim_payment dp ON f.payment_key = dp.payment_key
+WHERE dc.contract_type = 'Month-to-month'
+  AND dp.payment_method = 'Electronic check'
+  AND f.churned = 0
+""", engine)
+
+print("Loaded customers:", eligible.shape)
+
+# -------------------------------
+# 3. Random assignment (A/B split)
+# -------------------------------
+np.random.seed(42)
+
+eligible['group'] = np.where(
+    np.random.rand(len(eligible)) < 0.5,
+    'treatment',
+    'control'
+)
+
+# -------------------------------
+# 4. Check split
+# -------------------------------
+print(eligible['group'].value_counts())
+
+# -------------------------------
+# 5. Balance check (VERY IMPORTANT)
+# -------------------------------
+print(
+    eligible.groupby('group').agg(
+        customers=('customer_key','count'),
+        avg_monthly=('monthly_charges','mean'),
+        avg_tenure=('tenure_months','mean')
+    ).round(2)
+)
+
+# -------------------------------
+# 6. Simulate churn outcomes
+# -------------------------------
+
+# Assume:
+# control churn = 54.9%
+# treatment churn = 44.9%
+
+eligible['churned_simulated'] = np.where(
+    eligible['group'] == 'control',
+    np.random.rand(len(eligible)) < 0.549,
+    np.random.rand(len(eligible)) < 0.449
+)
+
+# -------------------------------
+# 7. Check results
+# -------------------------------
+results = eligible.groupby('group')['churned_simulated'].agg(['sum','count'])
+
+print("\nResults:")
+print(results)
+
+print("\nChurn Rates:")
+print((results['sum'] / results['count']).round(3))
